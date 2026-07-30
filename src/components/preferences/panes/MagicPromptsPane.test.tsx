@@ -7,6 +7,9 @@ import { MagicPromptsPane } from './MagicPromptsPane'
 const mutateMock = vi.fn()
 let installedBackendsMock = ['claude', 'codex']
 let preferencesMock = { ...defaultPreferences }
+let availableGrokModelsMock:
+  | { id: string; label: string; isDefault: boolean }[]
+  | undefined
 
 vi.mock('@/services/preferences', () => ({
   usePreferences: () => ({
@@ -19,8 +22,13 @@ vi.mock('@/services/preferences', () => ({
         investigate_security_alert_mode: 'plan',
         investigate_advisory_mode: 'plan',
         investigate_linear_issue_mode: 'plan',
+        investigate_sentry_issue_mode: 'plan',
+        code_review_fix_mode: 'plan',
         review_comments_mode: 'plan',
+        final_review_mode: 'yolo',
         resolve_conflicts_mode: 'yolo',
+        automate_github_bugs_mode: 'yolo',
+        automate_security_advisories_mode: 'yolo',
       },
     },
   }),
@@ -48,7 +56,7 @@ vi.mock('@/services/pi-cli', () => ({
 }))
 
 vi.mock('@/services/grok-cli', () => ({
-  useAvailableGrokModels: () => ({ data: undefined }),
+  useAvailableGrokModels: () => ({ data: availableGrokModelsMock }),
 }))
 
 vi.mock('@/services/model-catalog', () => ({
@@ -56,6 +64,7 @@ vi.mock('@/services/model-catalog', () => ({
     backend === 'claude'
       ? [
           { value: 'claude-fable-5', label: 'Claude Fable 5' },
+          { value: 'claude-opus-5', label: 'Claude Opus 5' },
           { value: 'claude-sonnet-5', label: 'Claude Sonnet 5' },
         ]
       : [],
@@ -93,6 +102,7 @@ beforeEach(() => {
   mutateMock.mockReset()
   installedBackendsMock = ['claude', 'codex']
   preferencesMock = { ...defaultPreferences }
+  availableGrokModelsMock = undefined
   globalThis.ResizeObserver = ResizeObserverMock as never
   HTMLElement.prototype.scrollIntoView = vi.fn()
   HTMLElement.prototype.hasPointerCapture = vi.fn()
@@ -132,6 +142,36 @@ describe('MagicPromptsPane', () => {
     expect(screen.queryByText('Release Post')).toBeNull()
   })
 
+  it('provides a dedicated Sentry investigation prompt', async () => {
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Investigate Sentry Issue' })
+    )
+
+    expect(screen.getByText('{sentryRefs}')).toBeInTheDocument()
+    expect(screen.getByText('{sentryContext}')).toBeInTheDocument()
+  })
+
+  it('provides dedicated Final Review settings', async () => {
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(screen.getByRole('button', { name: 'Final Review' }))
+
+    expect(
+      screen.getByRole('combobox', { name: 'Backend' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Model' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('combobox', { name: 'Default mode' })
+    ).toHaveTextContent('Yolo')
+    expect(
+      screen.getByDisplayValue(/final pre-merge audit/i)
+    ).toBeInTheDocument()
+  })
+
   it('uses the catalog Claude models for magic prompt model choices', async () => {
     const user = userEvent.setup()
     render(<MagicPromptsPane />)
@@ -155,20 +195,72 @@ describe('MagicPromptsPane', () => {
     expect(screen.getByRole('option', { name: 'Grok' })).toBeInTheDocument()
   })
 
+  it('lists Codex second in the magic prompt backend menu', async () => {
+    installedBackendsMock = [
+      'claude',
+      'codex',
+      'opencode',
+      'cursor',
+      'pi',
+      'commandcode',
+      'grok',
+      'kimi',
+    ]
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Backend' }))
+
+    const options = screen.getAllByRole('option')
+    expect(options[0]).toHaveTextContent('Claude')
+    expect(options[1]).toHaveTextContent('Codex')
+  })
+
+  it('shows the available Grok models when Grok is selected', async () => {
+    installedBackendsMock = ['claude', 'grok']
+    availableGrokModelsMock = [
+      { id: 'grok-4.5', label: 'Grok 4.5', isDefault: true },
+    ]
+    preferencesMock = {
+      ...defaultPreferences,
+      magic_prompt_backends: {
+        ...defaultPreferences.magic_prompt_backends,
+        investigate_issue_backend: 'grok',
+      },
+      magic_prompt_models: {
+        ...defaultPreferences.magic_prompt_models,
+        investigate_issue_model: 'grok/grok-4.5',
+      },
+    }
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+
+    expect(
+      screen.getByRole('option', { name: /Grok 4\.5/ })
+    ).toBeInTheDocument()
+    expect(screen.queryByText('No models found.')).toBeNull()
+  })
+
   it('keeps magic prompt control labels paired with dropdowns on mobile', () => {
     render(<MagicPromptsPane />)
 
+    expect(screen.getByTestId('magic-prompt-config')).toHaveClass(
+      'border',
+      'rounded-lg'
+    )
     expect(screen.getByTestId('magic-prompt-backend-control')).toHaveClass(
-      'max-md:w-full'
+      'grid-cols-[72px_minmax(0,1fr)]'
     )
     expect(screen.getByTestId('magic-prompt-model-control')).toHaveClass(
-      'max-md:w-full'
+      'grid-cols-[72px_minmax(0,1fr)]'
     )
     expect(screen.getByTestId('magic-prompt-mode-control')).toHaveClass(
-      'max-md:w-full'
+      'grid-cols-[72px_minmax(0,1fr)]'
     )
     expect(screen.getByTestId('magic-prompt-reasoning-control')).toHaveClass(
-      'max-md:w-full'
+      'grid-cols-[72px_minmax(0,1fr)]'
     )
   })
 
@@ -191,6 +283,23 @@ describe('MagicPromptsPane', () => {
         }),
       })
     )
+  })
+
+  it('shows only level names in every reasoning menu', async () => {
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(screen.getByRole('combobox', { name: 'Reasoning level' }))
+    expect(screen.getByRole('option', { name: 'Low' })).toBeInTheDocument()
+    expect(screen.queryByText('Light')).toBeNull()
+    await user.keyboard('{Escape}')
+
+    await user.click(screen.getByRole('button', { name: 'Code Review' }))
+    await user.click(
+      screen.getByRole('combobox', { name: 'Review 1 reasoning' })
+    )
+    expect(screen.getByRole('option', { name: 'High' })).toBeInTheDocument()
+    expect(screen.queryByText('Deep')).toBeNull()
   })
 
   it('resets reasoning to the new model default when the backend changes', async () => {
@@ -298,8 +407,60 @@ describe('MagicPromptsPane', () => {
             backend: 'codex',
             model: 'gpt-5.6-luna-fast',
             reasoning_effort: 'low',
+            fix_mode: 'plan',
           },
         ],
+      })
+    )
+  })
+
+  it('uses Luna Fast with low reasoning for Codex commit message presets', async () => {
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(screen.getByRole('button', { name: 'Apply preset' }))
+    await user.click(screen.getByRole('menuitem', { name: 'GPT 5.6 Sol' }))
+
+    expect(mutateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        magic_prompt_models: expect.objectContaining({
+          investigate_issue_model: 'gpt-5.6-sol',
+          commit_message_model: 'gpt-5.6-luna-fast',
+        }),
+        magic_prompt_efforts: expect.objectContaining({
+          commit_message_effort: 'low',
+        }),
+      })
+    )
+  })
+
+  it('applies yolo execution mode for Grok investigation defaults', async () => {
+    installedBackendsMock = ['claude', 'codex', 'grok']
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(screen.getByRole('button', { name: 'Apply preset' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Grok Defaults' }))
+
+    expect(mutateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        magic_prompt_models: expect.objectContaining({
+          investigate_issue_model: 'grok/grok-4.5',
+        }),
+        magic_prompt_backends: expect.objectContaining({
+          investigate_issue_backend: 'grok',
+        }),
+        magic_prompt_modes: expect.objectContaining({
+          investigate_issue_mode: 'yolo',
+          investigate_pr_mode: 'yolo',
+          investigate_workflow_run_mode: 'yolo',
+          investigate_security_alert_mode: 'yolo',
+          investigate_advisory_mode: 'yolo',
+          investigate_linear_issue_mode: 'yolo',
+          investigate_sentry_issue_mode: 'yolo',
+          code_review_fix_mode: 'plan',
+          review_comments_mode: 'plan',
+        }),
       })
     )
   })
@@ -329,11 +490,13 @@ describe('MagicPromptsPane', () => {
           backend: 'codex',
           model: 'gpt-5.6-sol',
           reasoning_effort: 'low',
+          fix_mode: 'plan',
         },
         {
           backend: 'claude',
           model: 'claude-fable-5',
           reasoning_effort: 'high',
+          fix_mode: 'yolo',
         },
       ],
     }
@@ -359,6 +522,47 @@ describe('MagicPromptsPane', () => {
         magic_code_review_configs: [
           expect.objectContaining({ reasoning_effort: 'low' }),
           expect.objectContaining({ reasoning_effort: 'low' }),
+        ],
+      })
+    )
+  })
+
+  it('configures plan/yolo mode separately for each code review model', async () => {
+    preferencesMock = {
+      ...defaultPreferences,
+      magic_code_review_configs: [
+        {
+          backend: 'codex',
+          model: 'gpt-5.6-sol',
+          fix_mode: 'plan',
+        },
+        {
+          backend: 'claude',
+          model: 'claude-fable-5',
+          fix_mode: 'plan',
+        },
+      ],
+    }
+    const user = userEvent.setup()
+    render(<MagicPromptsPane />)
+
+    await user.click(screen.getByRole('button', { name: 'Code Review' }))
+
+    expect(
+      screen.getByRole('combobox', { name: 'Review 1 mode' })
+    ).toHaveTextContent('Plan')
+    expect(
+      screen.getByRole('combobox', { name: 'Review 2 mode' })
+    ).toHaveTextContent('Plan')
+
+    await user.click(screen.getByRole('combobox', { name: 'Review 2 mode' }))
+    await user.click(screen.getByRole('option', { name: 'Yolo' }))
+
+    expect(mutateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        magic_code_review_configs: [
+          expect.objectContaining({ fix_mode: 'plan' }),
+          expect.objectContaining({ fix_mode: 'yolo' }),
         ],
       })
     )
@@ -417,6 +621,7 @@ describe('MagicPromptsPane', () => {
     const review = screen.getByTestId('magic-code-review-config-0')
     expect(review).toHaveClass('flex-col')
     expect(within(review).getByText('Backend')).toBeInTheDocument()
+    expect(within(review).getByText('Mode')).toBeInTheDocument()
     expect(within(review).getByText('Model')).toBeInTheDocument()
     expect(within(review).getByText('Reasoning')).toBeInTheDocument()
     expect(

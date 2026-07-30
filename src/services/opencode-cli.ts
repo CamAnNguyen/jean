@@ -14,9 +14,9 @@ import type {
   OpencodeInstallProgress,
   OpencodeReleaseInfo,
 } from '@/types/opencode-cli'
-import { hasBackend } from '@/lib/environment'
+import { hasBackendTransport } from '@/lib/environment'
 
-const isTauri = hasBackend
+const isTauri = hasBackendTransport
 
 export const opencodeCliQueryKeys = {
   all: ['opencode-cli'] as const,
@@ -163,6 +163,29 @@ export function useAvailableOpencodeModels(options?: { enabled?: boolean }) {
     enabled: options?.enabled ?? true,
     staleTime: 1000 * 60 * 5,
     gcTime: 1000 * 60 * 10,
+  })
+}
+
+/**
+ * Force-refresh OpenCode models from the CLI (`opencode models --refresh`).
+ * Updates the shared models query cache on success.
+ */
+export function useRefreshOpencodeModels() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (): Promise<string[]> => {
+      if (!isTauri()) return []
+      try {
+        return await invoke<string[]>('refresh_opencode_models')
+      } catch (error) {
+        logger.error('Failed to refresh OpenCode models', { error })
+        throw error
+      }
+    },
+    onSuccess: models => {
+      queryClient.setQueryData(opencodeCliQueryKeys.models(), models)
+    },
   })
 }
 

@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
+import { ItemSelectCheckbox } from './ItemSelectCheckbox'
 import { isNewIssue } from '@/services/github'
 import type {
   GitHubIssue,
@@ -78,6 +79,8 @@ export interface IssueItemProps {
   index: number
   isSelected: boolean
   isCreating: boolean
+  isChecked?: boolean
+  onCheckedChange?: (checked: boolean) => void
   onMouseEnter: () => void
   onClick: (background: boolean) => void
   onInvestigate: (background: boolean) => void
@@ -90,6 +93,8 @@ export function IssueItem({
   index,
   isSelected,
   isCreating,
+  isChecked = false,
+  onCheckedChange,
   onMouseEnter,
   onClick,
   onInvestigate,
@@ -104,9 +109,18 @@ export function IssueItem({
         'group w-full flex items-start gap-3 px-3 py-2.5 sm:py-2 text-left transition-colors',
         'hover:bg-accent',
         isSelected && 'bg-accent',
+        isChecked && !isSelected && 'bg-accent/50',
         isCreating && 'opacity-50'
       )}
     >
+      {onCheckedChange && (
+        <ItemSelectCheckbox
+          checked={isChecked}
+          disabled={isCreating}
+          ariaLabel={`Select issue #${issue.number}`}
+          onCheckedChange={onCheckedChange}
+        />
+      )}
       {isCreating ? (
         <Loader2 className="h-4 w-4 mt-0.5 animate-spin text-muted-foreground flex-shrink-0" />
       ) : (
@@ -186,6 +200,8 @@ export interface PRItemProps {
   isSelected: boolean
   isCreating: boolean
   isStacking: boolean
+  isChecked?: boolean
+  onCheckedChange?: (checked: boolean) => void
   onMouseEnter: () => void
   onClick: (background: boolean) => void
   onInvestigate: (background: boolean) => void
@@ -200,6 +216,8 @@ export function PRItem({
   isSelected,
   isCreating,
   isStacking,
+  isChecked = false,
+  onCheckedChange,
   onMouseEnter,
   onClick,
   onInvestigate,
@@ -216,9 +234,18 @@ export function PRItem({
         'group w-full flex items-start gap-3 px-3 py-2.5 sm:py-2 text-left transition-colors',
         'hover:bg-accent',
         isSelected && 'bg-accent',
+        isChecked && !isSelected && 'bg-accent/50',
         busy && 'opacity-50'
       )}
     >
+      {onCheckedChange && (
+        <ItemSelectCheckbox
+          checked={isChecked}
+          disabled={busy}
+          ariaLabel={`Select PR #${pr.number}`}
+          onCheckedChange={onCheckedChange}
+        />
+      )}
       {busy ? (
         <Loader2 className="h-4 w-4 mt-0.5 animate-spin text-muted-foreground flex-shrink-0" />
       ) : (
@@ -328,10 +355,8 @@ export interface BranchItemProps {
   index: number
   isSelected: boolean
   isCreating: boolean
-  isStacking: boolean
   onMouseEnter: () => void
   onClick: (background: boolean) => void
-  onStack: (background: boolean) => void
 }
 
 export function BranchItem({
@@ -339,12 +364,9 @@ export function BranchItem({
   index,
   isSelected,
   isCreating,
-  isStacking,
   onMouseEnter,
   onClick,
-  onStack,
 }: BranchItemProps) {
-  const busy = isCreating || isStacking
   return (
     <div
       data-item-index={index}
@@ -353,42 +375,21 @@ export function BranchItem({
         'group w-full flex items-center gap-3 px-3 py-2.5 sm:py-2 text-left transition-colors',
         'hover:bg-accent',
         isSelected && 'bg-accent',
-        busy && 'opacity-50'
+        isCreating && 'opacity-50'
       )}
     >
-      {busy ? (
+      {isCreating ? (
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground flex-shrink-0" />
       ) : (
         <GitBranch className="h-4 w-4 text-muted-foreground flex-shrink-0" />
       )}
       <button
         onClick={e => onClick(e.metaKey)}
-        disabled={busy}
+        disabled={isCreating}
         className="flex-1 min-w-0 text-left focus:outline-none disabled:cursor-not-allowed"
       >
         <span className="text-sm truncate">{branch}</span>
       </button>
-      <div className="shrink-0 flex items-center gap-1 self-center">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              onClick={e => {
-                e.stopPropagation()
-                onStack(e.metaKey || e.ctrlKey)
-              }}
-              disabled={busy}
-              className="inline-flex h-6 w-6 items-center justify-center rounded px-1 text-foreground/80 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:cursor-not-allowed"
-            >
-              {isStacking ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <GitBranchPlus className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>New worktree based on {branch}</TooltipContent>
-        </Tooltip>
-      </div>
     </div>
   )
 }
@@ -501,6 +502,8 @@ export interface SecurityAlertItemProps {
   index: number
   isSelected: boolean
   isCreating: boolean
+  isChecked?: boolean
+  onCheckedChange?: (checked: boolean) => void
   onMouseEnter: () => void
   onClick: (background: boolean) => void
   onInvestigate: (background: boolean) => void
@@ -512,6 +515,8 @@ export function SecurityAlertItem({
   index,
   isSelected,
   isCreating,
+  isChecked = false,
+  onCheckedChange,
   onMouseEnter,
   onClick,
   onInvestigate,
@@ -529,9 +534,18 @@ export function SecurityAlertItem({
         'group w-full flex items-start gap-3 px-3 py-2.5 sm:py-2 text-left transition-colors',
         'hover:bg-accent',
         isSelected && 'bg-accent',
+        isChecked && !isSelected && 'bg-accent/50',
         isCreating && 'opacity-50'
       )}
     >
+      {onCheckedChange && (
+        <ItemSelectCheckbox
+          checked={isChecked}
+          disabled={isCreating}
+          ariaLabel={`Select security alert #${alert.number}`}
+          onCheckedChange={onCheckedChange}
+        />
+      )}
       {isCreating ? (
         <Loader2 className="h-4 w-4 mt-0.5 animate-spin text-muted-foreground flex-shrink-0" />
       ) : (
@@ -593,6 +607,8 @@ export interface AdvisoryItemProps {
   index: number
   isSelected: boolean
   isCreating: boolean
+  isChecked?: boolean
+  onCheckedChange?: (checked: boolean) => void
   onMouseEnter: () => void
   onClick: (background: boolean) => void
   onInvestigate: (background: boolean) => void
@@ -604,6 +620,8 @@ export function AdvisoryItem({
   index,
   isSelected,
   isCreating,
+  isChecked = false,
+  onCheckedChange,
   onMouseEnter,
   onClick,
   onInvestigate,
@@ -621,9 +639,18 @@ export function AdvisoryItem({
         'group w-full flex items-start gap-3 px-3 py-2.5 sm:py-2 text-left transition-colors',
         'hover:bg-accent',
         isSelected && 'bg-accent',
+        isChecked && !isSelected && 'bg-accent/50',
         isCreating && 'opacity-50'
       )}
     >
+      {onCheckedChange && (
+        <ItemSelectCheckbox
+          checked={isChecked}
+          disabled={isCreating}
+          ariaLabel={`Select advisory ${advisory.ghsaId}`}
+          onCheckedChange={onCheckedChange}
+        />
+      )}
       {isCreating ? (
         <Loader2 className="h-4 w-4 mt-0.5 animate-spin text-muted-foreground flex-shrink-0" />
       ) : (

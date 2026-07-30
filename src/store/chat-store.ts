@@ -33,7 +33,7 @@ export type ScheduledWakeupStatus = 'pending' | 'fired' | 'cancelled'
 export interface ScheduledWakeupState extends ScheduledWakeup {
   status: ScheduledWakeupStatus
 }
-import type { ReviewResponse } from '@/types/projects'
+import type { StoredReviewResults } from '@/types/projects'
 import { invoke } from '@/lib/transport'
 import type { ClaudeModel, CodexModel, CliBackend } from '@/types/preferences'
 export type { ClaudeModel, CodexModel }
@@ -42,7 +42,10 @@ export type { ClaudeModel, CodexModel }
 export const DEFAULT_MODEL: ClaudeModel = 'claude-opus-4-8[1m]'
 
 /** Default Codex model */
-export const DEFAULT_CODEX_MODEL: CodexModel = 'gpt-5.5'
+export const DEFAULT_CODEX_MODEL: CodexModel = 'gpt-5.6-sol'
+
+/** Default OpenCode model */
+export const DEFAULT_OPENCODE_MODEL = 'opencode/gpt-5.6-sol'
 
 /** Default thinking level */
 export const DEFAULT_THINKING_LEVEL: ThinkingLevel = 'off'
@@ -65,6 +68,7 @@ function compactReplayBlocks(blocks: ContentBlock[]): ContentBlock[] {
   return blocks.filter(block => {
     if (block.type === 'text') return block.text.length > 0
     if (block.type === 'thinking') return block.thinking.length > 0
+    if (block.type === 'user_input') return block.text.length > 0
     return block.type === 'tool_use'
   })
 }
@@ -86,7 +90,7 @@ interface ChatUIState {
   activeSessionIds: Record<string, string>
 
   // AI review results per session (sessionId → results)
-  reviewResults: Record<string, ReviewResponse>
+  reviewResults: Record<string, StoredReviewResults>
 
   // Whether the review sidebar is visible (global toggle)
   reviewSidebarVisible: boolean
@@ -303,7 +307,7 @@ interface ChatUIState {
   getActiveSession: (worktreeId: string) => string | undefined
 
   // Actions - AI Review results management (session-scoped)
-  setReviewResults: (sessionId: string, results: ReviewResponse) => void
+  setReviewResults: (sessionId: string, results: StoredReviewResults) => void
   clearReviewResults: (sessionId: string) => void
   setReviewSidebarVisible: (visible: boolean) => void
   toggleReviewSidebar: () => void
@@ -431,6 +435,10 @@ interface ChatUIState {
   consumeStreamingReplayToolBlock: (
     sessionId: string,
     toolCallId: string
+  ) => boolean
+  consumeStreamingReplayUserInput: (
+    sessionId: string,
+    text: string
   ) => boolean
   clearStreamingReplayContentBlocks: (sessionId: string) => void
 
@@ -1393,8 +1401,9 @@ export const useChatStore = create<ChatUIState>()(
               tc => tc.id === toolCall.id
             )
             if (existingIndex !== -1) {
-              // Already exists — update input if the new one has richer or newer data
-              // (e.g., enriched question data or streaming Codex plan deltas)
+              // Already exists — update name/input if the new one has richer or newer data
+              // (e.g., enriched question data, streaming Codex plan deltas, or a real
+              // tool_use arriving after an early tool_result stub — see updateToolCallOutput).
               const old = existing[existingIndex]
               if (!old) return state
               const oldEmpty =
@@ -1408,11 +1417,35 @@ export const useChatStore = create<ChatUIState>()(
               const inputChanged =
                 JSON.stringify(old.input ?? null) !==
                 JSON.stringify(toolCall.input ?? null)
-              if ((oldEmpty && newHasData) || (newHasData && inputChanged)) {
+              const nameChanged =
+                Boolean(toolCall.name) &&
+                toolCall.name !== old.name &&
+                // Prefer real tool names over the generic stub created for early results
+                (old.name === 'Tool' || old.name === 'Unknown' || !old.name)
+              if (
+                (oldEmpty && newHasData) ||
+                (newHasData && inputChanged) ||
+                nameChanged
+              ) {
+                const output =
+                  nameChanged && toolCall.name === 'Read'
+                    ? ''
+                    : nameChanged && toolCall.name === 'Monitor'
+                      ? undefined
+                      : old.output
                 const updated = [...existing]
                 updated[existingIndex] = {
                   ...old,
-                  input: toolCall.input,
+                  // Reconcile early results once the real tool name is known.
+                  // Read contents can be large, while Monitor output duplicates
+                  // its streamed events. Other tools (including Bash and
+                  // questions) keep the result until normal handling replaces it.
+                  name: nameChanged ? toolCall.name : old.name,
+                  input:
+                    (oldEmpty && newHasData) || (newHasData && inputChanged)
+                      ? toolCall.input
+                      : old.input,
+                  output,
                 }
                 return {
                   activeToolCalls: {
@@ -1439,14 +1472,33 @@ export const useChatStore = create<ChatUIState>()(
           state => {
             const toolCalls = state.activeToolCalls[sessionId] ?? []
             const existing = toolCalls.find(tc => tc.id === toolUseId)
-            if (!existing || existing.output === output) return state
-            const updatedToolCalls = toolCalls.map(tc =>
-              tc.id === toolUseId ? { ...tc, output } : tc
-            )
+            if (existing) {
+              if (existing.output === output) return state
+              const updatedToolCalls = toolCalls.map(tc =>
+                tc.id === toolUseId ? { ...tc, output } : tc
+              )
+              return {
+                activeToolCalls: {
+                  ...state.activeToolCalls,
+                  [sessionId]: updatedToolCalls,
+                },
+              }
+            }
+            // tool_result can arrive before tool_use (out-of-order events / race).
+            // Keep the output on a stub so chat:done and the optimistic message
+            // still surface bash/shell stdout instead of only the command.
             return {
               activeToolCalls: {
                 ...state.activeToolCalls,
-                [sessionId]: updatedToolCalls,
+                [sessionId]: [
+                  ...toolCalls,
+                  {
+                    id: toolUseId,
+                    name: 'Tool',
+                    input: {},
+                    output,
+                  },
+                ],
               },
             }
           },
@@ -1553,37 +1605,53 @@ export const useChatStore = create<ChatUIState>()(
         set(
           state => {
             const blocks = state.streamingContentBlocks[sessionId] ?? []
-            const nextBlocks = [
-              ...blocks.filter(
-                block =>
-                  !(
-                    block.type === 'tool_use' &&
-                    block.tool_call_id === toolCallId
-                  )
-              ),
-              { type: 'tool_use' as const, tool_call_id: toolCallId },
-            ]
+            const existingIndex = blocks.findIndex(
+              block =>
+                block.type === 'tool_use' && block.tool_call_id === toolCallId
+            )
 
-            const unchanged =
-              nextBlocks.length === blocks.length &&
-              nextBlocks.every((block, index) => {
-                const existing = blocks[index]
-                if (!existing || existing.type !== block.type) return false
-                if (block.type === 'tool_use') {
-                  return (
-                    existing.type === 'tool_use' &&
-                    existing.tool_call_id === block.tool_call_id
-                  )
-                }
-                return false
-              })
-
-            if (unchanged) return state
+            // Older stable chronology: once a tool owns a timeline slot, keep it.
+            // Later assistant/user text is inserted *between* tools instead of
+            // tools jumping past that text on every tool_call_update.
+            // Plan tools are the exception — re-append to the end so the plan
+            // tool call always trails research with the richest body.
+            if (existingIndex !== -1) {
+              const tool = (state.activeToolCalls[sessionId] ?? []).find(
+                tc => tc.id === toolCallId
+              )
+              const isPlan = tool ? isPlanToolCall(tool) : false
+              if (!isPlan) {
+                return state
+              }
+              // Already last — no-op (also prevents unnecessary subscribers)
+              if (existingIndex === blocks.length - 1) {
+                return state
+              }
+              const nextBlocks = [
+                ...blocks.filter(
+                  block =>
+                    !(
+                      block.type === 'tool_use' &&
+                      block.tool_call_id === toolCallId
+                    )
+                ),
+                { type: 'tool_use' as const, tool_call_id: toolCallId },
+              ]
+              return {
+                streamingContentBlocks: {
+                  ...state.streamingContentBlocks,
+                  [sessionId]: nextBlocks,
+                },
+              }
+            }
 
             return {
               streamingContentBlocks: {
                 ...state.streamingContentBlocks,
-                [sessionId]: nextBlocks,
+                [sessionId]: [
+                  ...blocks,
+                  { type: 'tool_use' as const, tool_call_id: toolCallId },
+                ],
               },
             }
           },
@@ -1677,13 +1745,50 @@ export const useChatStore = create<ChatUIState>()(
 
       consumeStreamingReplayText: (sessionId, text) => {
         if (!text) return text
-        const blocks = get().streamingReplayContentBlocks[sessionId]
-        const first = blocks?.[0]
+        let blocks = get().streamingReplayContentBlocks[sessionId]
+        let first = blocks?.[0]
         if (!blocks?.length || !first) return text
 
+        // Bootstrap replay is capped and may begin after the snapshot prefix.
+        // Find the retained text inside a later snapshot block before deciding
+        // that this is genuinely new live output.
         if (first.type !== 'text') {
-          get().clearStreamingReplayContentBlocks(sessionId)
-          return text
+          const matchingIndex = blocks.findIndex(
+            block => block.type === 'text' && block.text.includes(text)
+          )
+          if (matchingIndex < 0) {
+            get().clearStreamingReplayContentBlocks(sessionId)
+            return text
+          }
+          blocks = blocks.slice(matchingIndex)
+          first = blocks[0]
+        } else if (
+          !first.text.startsWith(text) &&
+          !text.startsWith(first.text)
+        ) {
+          const matchingIndex = blocks.findIndex(
+            block => block.type === 'text' && block.text.includes(text)
+          )
+          if (matchingIndex < 0) {
+            get().clearStreamingReplayContentBlocks(sessionId)
+            return text
+          }
+          blocks = blocks.slice(matchingIndex)
+          first = blocks[0]
+        }
+
+        if (!first || first.type !== 'text') return text
+
+        const matchOffset = first.text.indexOf(text)
+        if (matchOffset > 0) {
+          const remaining = first.text.slice(matchOffset + text.length)
+          get().setStreamingReplayContentBlocks(
+            sessionId,
+            remaining
+              ? [{ type: 'text', text: remaining }, ...blocks.slice(1)]
+              : blocks.slice(1)
+          )
+          return ''
         }
 
         if (first.text.startsWith(text)) {
@@ -1711,8 +1816,12 @@ export const useChatStore = create<ChatUIState>()(
         if (!blocks?.length || !first) return thinking
 
         if (first.type !== 'thinking') {
-          get().clearStreamingReplayContentBlocks(sessionId)
-          return thinking
+          // Codex persists completed agent/tool items in running snapshots but
+          // not its transient reasoning deltas. Those deltas still exist in the
+          // WebSocket replay buffer and can arrive before the first persisted
+          // text block. Drop them without abandoning the remaining snapshot
+          // dedupe, otherwise every following text/tool event renders twice.
+          return ''
         }
 
         if (first.thinking.startsWith(thinking)) {
@@ -1746,8 +1855,58 @@ export const useChatStore = create<ChatUIState>()(
           return true
         }
 
+        // HTTP bootstrap caps replay events, so the first retained event can
+        // start in the middle of the running snapshot. Resynchronize at the
+        // matching tool instead of abandoning dedupe and replaying the suffix.
+        const matchingIndex = blocks.findIndex(
+          block =>
+            block.type === 'tool_use' && block.tool_call_id === toolCallId
+        )
+        if (matchingIndex >= 0) {
+          get().setStreamingReplayContentBlocks(
+            sessionId,
+            blocks.slice(matchingIndex + 1)
+          )
+          return true
+        }
+
+        // Grok (and similar ACP backends) re-emit tool_use/tool_block on every
+        // tool_call_update for the same id. After the first emission advances
+        // past that tool in the snapshot cursor, a second emission used to
+        // clear remaining replay blocks — which then re-applied every later
+        // text/tool from the WS buffer and duplicated the in-flight response
+        // on web reconnect. If the tool is already in the hydrated timeline,
+        // treat the re-emit as a no-op and keep deduping the rest.
+        const liveBlocks = get().streamingContentBlocks[sessionId] ?? []
+        const alreadyHydrated = liveBlocks.some(
+          block =>
+            block.type === 'tool_use' && block.tool_call_id === toolCallId
+        )
+        if (alreadyHydrated) {
+          return true
+        }
+
         get().clearStreamingReplayContentBlocks(sessionId)
         return false
+      },
+
+      consumeStreamingReplayUserInput: (sessionId, text) => {
+        const blocks = get().streamingReplayContentBlocks[sessionId]
+        if (!blocks?.length) return false
+
+        const matchingIndex = blocks.findIndex(
+          block => block.type === 'user_input' && block.text === text
+        )
+        if (matchingIndex < 0) {
+          get().clearStreamingReplayContentBlocks(sessionId)
+          return false
+        }
+
+        get().setStreamingReplayContentBlocks(
+          sessionId,
+          blocks.slice(matchingIndex + 1)
+        )
+        return true
       },
 
       clearStreamingReplayContentBlocks: sessionId =>
@@ -2814,6 +2973,7 @@ export const useChatStore = create<ChatUIState>()(
           state => {
             const current = state.pendingCodexUserInputRequests[sessionId]
             if (!current && requests.length === 0) return state
+            if (current === requests) return state
             return {
               pendingCodexUserInputRequests: {
                 ...state.pendingCodexUserInputRequests,

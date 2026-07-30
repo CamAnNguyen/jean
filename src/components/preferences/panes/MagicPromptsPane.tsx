@@ -43,6 +43,7 @@ import { useAvailableCursorModels } from '@/services/cursor-cli'
 import { useAvailableCommandCodeModels } from '@/services/commandcode-cli'
 import { useAvailablePiModels } from '@/services/pi-cli'
 import { useAvailableGrokModels } from '@/services/grok-cli'
+import { useAvailableKimiModels } from '@/services/kimi-cli'
 import {
   getCatalogModelOptions,
   getCatalogModelReasoning,
@@ -58,6 +59,7 @@ import {
   OPENCODE_MODEL_OPTIONS as OPENCODE_FALLBACK_OPTIONS,
   PI_MODEL_OPTIONS as PI_FALLBACK_OPTIONS,
   GROK_MODEL_OPTIONS as GROK_FALLBACK_OPTIONS,
+  KIMI_MODEL_OPTIONS as KIMI_FALLBACK_OPTIONS,
 } from '@/components/chat/toolbar/toolbar-options'
 import {
   DEFAULT_INVESTIGATE_ISSUE_PROMPT,
@@ -65,14 +67,18 @@ import {
   DEFAULT_PR_CONTENT_PROMPT,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   DEFAULT_CODE_REVIEW_PROMPT,
+  DEFAULT_FINAL_REVIEW_PROMPT,
   DEFAULT_CONTEXT_SUMMARY_PROMPT,
   DEFAULT_RESOLVE_CONFLICTS_PROMPT,
   DEFAULT_INVESTIGATE_WORKFLOW_RUN_PROMPT,
   DEFAULT_INVESTIGATE_SECURITY_ALERT_PROMPT,
   DEFAULT_INVESTIGATE_ADVISORY_PROMPT,
   DEFAULT_INVESTIGATE_LINEAR_ISSUE_PROMPT,
+  DEFAULT_INVESTIGATE_SENTRY_ISSUE_PROMPT,
   DEFAULT_RELEASE_NOTES_PROMPT,
   DEFAULT_REVIEW_COMMENTS_PROMPT,
+  DEFAULT_AUTOMATE_GITHUB_BUGS_PROMPT,
+  DEFAULT_AUTOMATE_SECURITY_ADVISORIES_PROMPT,
   DEFAULT_SESSION_NAMING_PROMPT,
   DEFAULT_PARALLEL_EXECUTION_PROMPT,
   DEFAULT_GLOBAL_SYSTEM_PROMPT,
@@ -89,6 +95,8 @@ import {
   PI_DEFAULT_MAGIC_PROMPT_BACKENDS,
   COMMANDCODE_DEFAULT_MAGIC_PROMPT_BACKENDS,
   GROK_DEFAULT_MAGIC_PROMPT_BACKENDS,
+  GROK_DEFAULT_MAGIC_PROMPT_MODES,
+  KIMI_DEFAULT_MAGIC_PROMPT_BACKENDS,
   CODEX_DEFAULT_MAGIC_PROMPT_MODELS,
   CODEX_FAST_DEFAULT_MAGIC_PROMPT_MODELS,
   CODEX_56_SOL_DEFAULT_MAGIC_PROMPT_MODELS,
@@ -101,11 +109,13 @@ import {
   PI_DEFAULT_MAGIC_PROMPT_MODELS,
   COMMANDCODE_DEFAULT_MAGIC_PROMPT_MODELS,
   GROK_DEFAULT_MAGIC_PROMPT_MODELS,
+  KIMI_DEFAULT_MAGIC_PROMPT_MODELS,
   codexModelOptions,
   isCommandCodeModel,
   isCodexModel,
   isCursorModel,
   isGrokModel,
+  isKimiModel,
   isPiModel,
   type MagicPrompts,
   type MagicPromptModels,
@@ -151,6 +161,49 @@ interface PromptSection {
 }
 
 const PROMPT_SECTIONS: PromptSection[] = [
+  {
+    label: 'Automation',
+    configs: [
+      {
+        key: 'automate_github_bugs',
+        modelKey: 'automate_github_bugs_model',
+        effortKey: 'automate_github_bugs_effort',
+        providerKey: 'automate_github_bugs_provider',
+        backendKey: 'automate_github_bugs_backend',
+        modeKey: 'automate_github_bugs_mode',
+        label: 'Automate GitHub Bugs',
+        description:
+          'Orchestration prompt that triages the latest open GitHub bug/fix issues via Jean MCP, creates worktrees, and starts autoinvestigation.',
+        variables: [
+          {
+            name: '{projectId}',
+            description: 'Current project id (injected when the automation runs)',
+          },
+        ],
+        defaultValue: DEFAULT_AUTOMATE_GITHUB_BUGS_PROMPT,
+        defaultModel: 'claude-opus-4-8[1m]',
+      },
+      {
+        key: 'automate_security_advisories',
+        modelKey: 'automate_security_advisories_model',
+        effortKey: 'automate_security_advisories_effort',
+        providerKey: 'automate_security_advisories_provider',
+        backendKey: 'automate_security_advisories_backend',
+        modeKey: 'automate_security_advisories_mode',
+        label: 'Automate Security Advisories',
+        description:
+          'Orchestration prompt that triages repository security advisories via Jean MCP, creates worktrees, and starts autoinvestigation.',
+        variables: [
+          {
+            name: '{projectId}',
+            description: 'Current project id (injected when the automation runs)',
+          },
+        ],
+        defaultValue: DEFAULT_AUTOMATE_SECURITY_ADVISORIES_PROMPT,
+        defaultModel: 'claude-opus-4-8[1m]',
+      },
+    ],
+  },
   {
     label: 'Investigation',
     configs: [
@@ -302,6 +355,33 @@ const PROMPT_SECTIONS: PromptSection[] = [
         defaultValue: DEFAULT_INVESTIGATE_LINEAR_ISSUE_PROMPT,
         defaultModel: 'claude-opus-4-8[1m]',
       },
+      {
+        key: 'investigate_sentry_issue',
+        modelKey: 'investigate_sentry_issue_model',
+        effortKey: 'investigate_sentry_issue_effort',
+        providerKey: 'investigate_sentry_issue_provider',
+        backendKey: 'investigate_sentry_issue_backend',
+        modeKey: 'investigate_sentry_issue_mode',
+        label: 'Investigate Sentry Issue',
+        description:
+          'Prompt for analyzing Sentry issues. Event details and stack traces are embedded directly in the prompt.',
+        variables: [
+          {
+            name: '{sentryRefs}',
+            description: 'Sentry issue identifiers (e.g., COOLIFY-BXB)',
+          },
+          {
+            name: '{sentryWord}',
+            description: '"issue" or "issues" based on count',
+          },
+          {
+            name: '{sentryContext}',
+            description: 'Full markdown context of the loaded Sentry issues',
+          },
+        ],
+        defaultValue: DEFAULT_INVESTIGATE_SENTRY_ISSUE_PROMPT,
+        defaultModel: 'claude-opus-4-8[1m]',
+      },
     ],
   },
   {
@@ -314,7 +394,8 @@ const PROMPT_SECTIONS: PromptSection[] = [
         providerKey: 'code_review_provider',
         backendKey: 'code_review_backend',
         label: 'Code Review',
-        description: 'Prompt for AI-powered code review of your changes.',
+        description:
+          'Prompt for AI-powered code review of your changes. Each reviewer row has its own Mode for sessions created when sending that reviewer’s findings to chat.',
         variables: [
           {
             name: '{branch_info}',
@@ -328,6 +409,20 @@ const PROMPT_SECTIONS: PromptSection[] = [
           },
         ],
         defaultValue: DEFAULT_CODE_REVIEW_PROMPT,
+        defaultModel: 'claude-opus-4-8[1m]',
+      },
+      {
+        key: 'final_review',
+        modelKey: 'final_review_model',
+        effortKey: 'final_review_effort',
+        providerKey: 'final_review_provider',
+        backendKey: 'final_review_backend',
+        modeKey: 'final_review_mode',
+        label: 'Final Review',
+        description:
+          'Prompt for an audit-only merge-readiness review in a new session.',
+        variables: [],
+        defaultValue: DEFAULT_FINAL_REVIEW_PROMPT,
         defaultModel: 'claude-opus-4-8[1m]',
       },
       {
@@ -587,7 +682,7 @@ function getMagicPromptModelReasoning(
   if (profile) return null
   const reasoning = getCatalogModelReasoning(catalog, backend, model)
   if (reasoning !== undefined) return reasoning
-  return ['opencode', 'pi', 'grok'].includes(backend)
+  return ['opencode', 'pi', 'grok', 'kimi'].includes(backend)
     ? BACKEND_EFFORT_FALLBACK
     : undefined
 }
@@ -623,6 +718,7 @@ function makeCodeReviewConfig(
     reasoning_effort:
       getMagicPromptModelReasoning(catalog, backend, model, null, [])
         ?.default ?? null,
+    fix_mode: DEFAULT_MAGIC_PROMPT_MODES.code_review_fix_mode,
   }
 }
 
@@ -682,6 +778,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
   const { data: availableCommandCodeModels } = useAvailableCommandCodeModels()
   const { data: availablePiModels } = useAvailablePiModels()
   const { data: availableGrokModels } = useAvailableGrokModels()
+  const { data: availableKimiModels } = useAvailableKimiModels()
   const { data: modelCatalog } = useModelCatalog()
   const { installedBackends } = useInstalledBackends()
 
@@ -764,6 +861,19 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
     }))
   }, [availableGrokModels])
 
+  const kimiModelOptions = useMemo(() => {
+    const models = availableKimiModels?.length
+      ? availableKimiModels.map(model => ({
+          value: `kimi/${model.id}`,
+          label: model.label || model.id,
+        }))
+      : KIMI_FALLBACK_OPTIONS
+    return models.map(option => ({
+      value: option.value as MagicPromptModel,
+      label: option.label,
+    }))
+  }, [availableKimiModels])
+
   const currentPrompts = preferences?.magic_prompts ?? DEFAULT_MAGIC_PROMPTS
   const currentModels =
     preferences?.magic_prompt_models ?? DEFAULT_MAGIC_PROMPT_MODELS
@@ -783,7 +893,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
   const selectedConfig = PROMPT_CONFIGS.find(c => c.key === selectedKey)!
   const currentValue =
     currentPrompts[selectedKey] ?? selectedConfig.defaultValue
-  const currentModel = selectedConfig.modelKey
+  const rawCurrentModel = selectedConfig.modelKey
     ? (currentModels[selectedConfig.modelKey] ?? selectedConfig.defaultModel)
     : undefined
   const currentProvider = selectedConfig.providerKey
@@ -799,6 +909,64 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
   // Resolve effective backend for model filtering: per-operation override > global default_backend
   const effectiveBackend =
     currentBackend ?? preferences?.default_backend ?? 'claude'
+  // Prefer investigation models when a newly-added prompt still has a Claude
+  // default that does not match the effective backend (e.g. Grok + Opus).
+  const investigationFallbackModel =
+    selectedKey === 'automate_github_bugs'
+      ? currentModels.investigate_issue_model
+      : selectedKey === 'automate_security_advisories'
+        ? currentModels.investigate_advisory_model
+        : undefined
+  const modelMatchesEffectiveBackend = (model: string | undefined): boolean => {
+    if (!model) return false
+    switch (effectiveBackend) {
+      case 'codex':
+        return isCodexModel(model)
+      case 'opencode':
+        return model.startsWith('opencode/')
+      case 'cursor':
+        return isCursorModel(model)
+      case 'pi':
+        return isPiModel(model)
+      case 'commandcode':
+        return isCommandCodeModel(model)
+      case 'grok':
+        return isGrokModel(model)
+      case 'kimi':
+        return isKimiModel(model)
+      case 'claude':
+        return (
+          !isCodexModel(model) &&
+          !model.startsWith('opencode/') &&
+          !isCursorModel(model) &&
+          !isPiModel(model) &&
+          !isCommandCodeModel(model) &&
+          !isGrokModel(model) &&
+          !isKimiModel(model)
+        )
+      default:
+        return true
+    }
+  }
+  const currentModel = (() => {
+    if (!rawCurrentModel) return undefined
+    if (modelMatchesEffectiveBackend(rawCurrentModel)) return rawCurrentModel
+    if (
+      investigationFallbackModel &&
+      modelMatchesEffectiveBackend(investigationFallbackModel)
+    ) {
+      return investigationFallbackModel
+    }
+    if (effectiveBackend === 'codex') return CODEX_MODEL_OPTIONS[0]?.value
+    if (effectiveBackend === 'opencode') return opencodeModelOptions[0]?.value
+    if (effectiveBackend === 'cursor') return cursorModelOptions[0]?.value
+    if (effectiveBackend === 'pi') return piModelOptions[0]?.value
+    if (effectiveBackend === 'commandcode')
+      return commandCodeModelOptions[0]?.value
+    if (effectiveBackend === 'grok') return grokModelOptions[0]?.value
+    if (effectiveBackend === 'kimi') return kimiModelOptions[0]?.value
+    return selectedConfig.defaultModel ?? rawCurrentModel
+  })()
   const modelReasoning = currentModel
     ? getMagicPromptModelReasoning(
         modelCatalog,
@@ -828,6 +996,51 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
     : false
   const currentModelIsPi = currentModel ? isPiModel(currentModel) : false
   const currentModelIsGrok = currentModel ? isGrokModel(currentModel) : false
+  const currentModelIsKimi = currentModel ? isKimiModel(currentModel) : false
+
+  // Persist corrected automation models so Grok+Opus (and similar) mismatches
+  // don't stick after the user opens Magic Prompts.
+  useEffect(() => {
+    if (!preferences || !selectedConfig.modelKey || !currentModel) return
+    if (
+      selectedKey !== 'automate_github_bugs' &&
+      selectedKey !== 'automate_security_advisories'
+    ) {
+      return
+    }
+    if (rawCurrentModel === currentModel) return
+    if (!modelMatchesEffectiveBackend(rawCurrentModel)) {
+      patchPreferences.mutate({
+        magic_prompt_models: {
+          ...currentModels,
+          [selectedConfig.modelKey]: currentModel,
+        },
+        ...(selectedConfig.backendKey &&
+        currentBackends[selectedConfig.backendKey] === undefined
+          ? {
+              magic_prompt_backends: {
+                ...currentBackends,
+                [selectedConfig.backendKey]:
+                  selectedKey === 'automate_github_bugs'
+                    ? (currentBackends.investigate_issue_backend ?? null)
+                    : (currentBackends.investigate_advisory_backend ?? null),
+              },
+            }
+          : {}),
+      })
+    }
+  }, [
+    preferences,
+    selectedKey,
+    selectedConfig.modelKey,
+    selectedConfig.backendKey,
+    rawCurrentModel,
+    currentModel,
+    currentModels,
+    currentBackends,
+    patchPreferences,
+  ])
+
   const filteredClaudeOptions = useMemo(() => {
     if (
       !currentProvider ||
@@ -836,7 +1049,8 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
       currentModelIsCursor ||
       currentModelIsCommandCode ||
       currentModelIsPi ||
-      currentModelIsGrok
+      currentModelIsGrok ||
+      currentModelIsKimi
     ) {
       return claudeModelOptions
     }
@@ -873,6 +1087,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
     currentModelIsOpenCode,
     currentModelIsPi,
     currentModelIsGrok,
+    currentModelIsKimi,
     profiles,
   ])
 
@@ -884,6 +1099,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
       if (backend === 'commandcode') return commandCodeModelOptions
       if (backend === 'pi') return piModelOptions
       if (backend === 'grok') return grokModelOptions
+      if (backend === 'kimi') return kimiModelOptions
       return opencodeModelOptions
     },
     [
@@ -891,6 +1107,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
       cursorModelOptions,
       filteredClaudeOptions,
       grokModelOptions,
+      kimiModelOptions,
       opencodeModelOptions,
       piModelOptions,
     ]
@@ -927,6 +1144,13 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
     (selectedKey === 'code_review'
       ? codeReviewConfigs.some(config => config.backend === 'claude')
       : effectiveBackend === 'claude')
+  const hasPromptConfigControls =
+    selectedKey !== 'code_review' &&
+    (currentBackend !== undefined ||
+      showProviderControl ||
+      Boolean(currentModel) ||
+      Boolean(selectedConfig.effortKey) ||
+      Boolean(currentMode))
 
   const saveCodeReviewConfigs = useCallback(
     (configs: MagicCodeReviewConfig[]) => {
@@ -1001,6 +1225,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
             model,
             reasoning_effort:
               getReviewReasoning({ backend, model })?.default ?? null,
+            fix_mode: DEFAULT_MAGIC_PROMPT_MODES.code_review_fix_mode,
           },
         ])
         return
@@ -1259,6 +1484,8 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
           defaultModel = commandCodeModelOptions[0]?.value
         } else if (backend === 'grok') {
           defaultModel = grokModelOptions[0]?.value
+        } else if (backend === 'kimi') {
+          defaultModel = kimiModelOptions[0]?.value
         }
       }
       const reasoning = defaultModel
@@ -1310,6 +1537,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
       piModelOptions,
       commandCodeModelOptions,
       grokModelOptions,
+      kimiModelOptions,
       opencodeModelOptions,
     ]
   )
@@ -1351,61 +1579,39 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
   const handleApplyCodexDefaults = useCallback(
     (models: MagicPromptModels) => {
       if (!preferences) return
+      const presetModels = {
+        ...models,
+        commit_message_model:
+          CODEX_56_LUNA_FAST_DEFAULT_MAGIC_PROMPT_MODELS.commit_message_model,
+      }
       patchPreferences.mutate({
-        magic_prompt_models: models,
+        magic_prompt_models: presetModels,
         magic_code_review_configs: [
           makeCodeReviewConfig(modelCatalog, 'codex', models.code_review_model),
         ],
         magic_prompt_backends: CODEX_DEFAULT_MAGIC_PROMPT_BACKENDS,
-        magic_prompt_efforts: getMagicPromptReasoningDefaults(
-          modelCatalog,
-          'codex',
-          models
-        ),
+        magic_prompt_efforts: {
+          ...getMagicPromptReasoningDefaults(
+            modelCatalog,
+            'codex',
+            presetModels
+          ),
+          commit_message_effort: 'low',
+        },
       })
     },
     [preferences, patchPreferences, modelCatalog]
   )
 
-  const handleApplyLegacyCodexDefaults = useCallback(() => {
-    if (!preferences) return
-    patchPreferences.mutate({
-      magic_prompt_models: CODEX_DEFAULT_MAGIC_PROMPT_MODELS,
-      magic_code_review_configs: [
-        makeCodeReviewConfig(
-          modelCatalog,
-          'codex',
-          CODEX_DEFAULT_MAGIC_PROMPT_MODELS.code_review_model
-        ),
-      ],
-      magic_prompt_backends: CODEX_DEFAULT_MAGIC_PROMPT_BACKENDS,
-      magic_prompt_efforts: getMagicPromptReasoningDefaults(
-        modelCatalog,
-        'codex',
-        CODEX_DEFAULT_MAGIC_PROMPT_MODELS
-      ),
-    })
-  }, [preferences, patchPreferences, modelCatalog])
+  const handleApplyLegacyCodexDefaults = useCallback(
+    () => handleApplyCodexDefaults(CODEX_DEFAULT_MAGIC_PROMPT_MODELS),
+    [handleApplyCodexDefaults]
+  )
 
-  const handleApplyCodexFastDefaults = useCallback(() => {
-    if (!preferences) return
-    patchPreferences.mutate({
-      magic_prompt_models: CODEX_FAST_DEFAULT_MAGIC_PROMPT_MODELS,
-      magic_code_review_configs: [
-        makeCodeReviewConfig(
-          modelCatalog,
-          'codex',
-          CODEX_FAST_DEFAULT_MAGIC_PROMPT_MODELS.code_review_model
-        ),
-      ],
-      magic_prompt_backends: CODEX_DEFAULT_MAGIC_PROMPT_BACKENDS,
-      magic_prompt_efforts: getMagicPromptReasoningDefaults(
-        modelCatalog,
-        'codex',
-        CODEX_FAST_DEFAULT_MAGIC_PROMPT_MODELS
-      ),
-    })
-  }, [preferences, patchPreferences, modelCatalog])
+  const handleApplyCodexFastDefaults = useCallback(
+    () => handleApplyCodexDefaults(CODEX_FAST_DEFAULT_MAGIC_PROMPT_MODELS),
+    [handleApplyCodexDefaults]
+  )
 
   const handleApplyOpenCodeDefaults = useCallback(() => {
     if (!preferences) return
@@ -1475,10 +1681,31 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
         ),
       ],
       magic_prompt_backends: GROK_DEFAULT_MAGIC_PROMPT_BACKENDS,
+      magic_prompt_modes: GROK_DEFAULT_MAGIC_PROMPT_MODES,
       magic_prompt_efforts: getMagicPromptReasoningDefaults(
         modelCatalog,
         'grok',
         GROK_DEFAULT_MAGIC_PROMPT_MODELS
+      ),
+    })
+  }, [preferences, patchPreferences, modelCatalog])
+
+  const handleApplyKimiDefaults = useCallback(() => {
+    if (!preferences) return
+    patchPreferences.mutate({
+      magic_prompt_models: KIMI_DEFAULT_MAGIC_PROMPT_MODELS,
+      magic_code_review_configs: [
+        makeCodeReviewConfig(
+          modelCatalog,
+          'kimi',
+          KIMI_DEFAULT_MAGIC_PROMPT_MODELS.code_review_model
+        ),
+      ],
+      magic_prompt_backends: KIMI_DEFAULT_MAGIC_PROMPT_BACKENDS,
+      magic_prompt_efforts: getMagicPromptReasoningDefaults(
+        modelCatalog,
+        'kimi',
+        KIMI_DEFAULT_MAGIC_PROMPT_MODELS
       ),
     })
   }, [preferences, patchPreferences, modelCatalog])
@@ -1628,6 +1855,12 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
             >
               Grok Defaults
             </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={handleApplyKimiDefaults}
+              disabled={!installedBackends.includes('kimi')}
+            >
+              Kimi Code Defaults
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -1706,7 +1939,17 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
           </div>
 
           {/* Backend / Model / Provider / Reset row */}
-          <div className="flex flex-wrap items-center gap-2 mb-2 shrink-0">
+          <div
+            data-testid={
+              hasPromptConfigControls ? 'magic-prompt-config' : undefined
+            }
+            className={cn(
+              'mb-2 shrink-0',
+              hasPromptConfigControls
+                ? 'flex w-full flex-col gap-2 rounded-lg border border-border/60 p-2.5'
+                : 'flex flex-wrap items-center gap-2'
+            )}
+          >
             {selectedKey === 'code_review' && (
               <div className="flex w-full flex-col gap-2">
                 {codeReviewConfigs.map((config, index) => {
@@ -1771,6 +2014,9 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                                 reasoning_effort:
                                   getReviewReasoning({ backend, model })
                                     ?.default ?? null,
+                                fix_mode:
+                                  config.fix_mode ??
+                                  DEFAULT_MAGIC_PROMPT_MODES.code_review_fix_mode,
                               })
                             }
                           }}
@@ -1867,11 +2113,37 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                             {reasoning?.levels.map(level => (
                               <SelectItem key={level.value} value={level.value}>
                                 {level.label}
-                                {level.description
-                                  ? ` · ${level.description}`
-                                  : ''}
                               </SelectItem>
                             ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          Mode
+                        </span>
+                        <Select
+                          value={
+                            config.fix_mode ??
+                            DEFAULT_MAGIC_PROMPT_MODES.code_review_fix_mode
+                          }
+                          onValueChange={mode =>
+                            updateCodeReviewConfig(index, {
+                              ...config,
+                              fix_mode: mode as MagicPromptExecutionMode,
+                            })
+                          }
+                        >
+                          <SelectTrigger
+                            aria-label={`Review ${index + 1} mode`}
+                            size="sm"
+                            className="w-full min-w-0 text-xs"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="plan">Plan</SelectItem>
+                            <SelectItem value="yolo">Yolo</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -1893,7 +2165,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
             {selectedKey !== 'code_review' && currentBackend !== undefined && (
               <div
                 data-testid="magic-prompt-backend-control"
-                className="flex items-center gap-2 max-md:w-full md:contents"
+                className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2"
               >
                 <span className="text-xs text-muted-foreground">Backend</span>
                 <Select
@@ -1903,7 +2175,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                   <SelectTrigger
                     aria-label="Backend"
                     size="sm"
-                    className="flex-1 text-xs md:w-[120px] md:flex-none"
+                    className="w-full min-w-0 text-xs"
                     hideIcon={installedBackends.length <= 1}
                   >
                     <SelectValue />
@@ -1911,6 +2183,9 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                   <SelectContent>
                     {installedBackends.includes('claude') && (
                       <SelectItem value="claude">Claude</SelectItem>
+                    )}
+                    {installedBackends.includes('codex') && (
+                      <SelectItem value="codex">Codex</SelectItem>
                     )}
                     {installedBackends.includes('opencode') && (
                       <SelectItem value="opencode">OpenCode</SelectItem>
@@ -1933,12 +2208,14 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                         <BackendLabel backend="commandcode" />
                       </SelectItem>
                     )}
-                    {installedBackends.includes('codex') && (
-                      <SelectItem value="codex">Codex</SelectItem>
-                    )}
                     {installedBackends.includes('grok') && (
                       <SelectItem value="grok" aria-label="Grok (Beta)">
                         <BackendLabel backend="grok" />
+                      </SelectItem>
+                    )}
+                    {installedBackends.includes('kimi') && (
+                      <SelectItem value="kimi" aria-label="Kimi Code (Beta)">
+                        <BackendLabel backend="kimi" />
                       </SelectItem>
                     )}
                   </SelectContent>
@@ -1946,7 +2223,10 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
               </div>
             )}
             {showProviderControl && (
-              <div className="flex items-center gap-2 max-md:w-full md:contents">
+              <div
+                data-testid="magic-prompt-provider-control"
+                className="grid w-full grid-cols-[72px_minmax(0,1fr)] items-center gap-2"
+              >
                 <span className="text-xs text-muted-foreground">Provider</span>
                 <Select
                   value={currentProvider ?? 'anthropic'}
@@ -1955,7 +2235,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                   <SelectTrigger
                     aria-label="Provider"
                     size="sm"
-                    className="flex-1 text-xs md:w-[130px] md:flex-none"
+                    className="w-full min-w-0 text-xs"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -1973,7 +2253,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
             {selectedKey !== 'code_review' && currentModel && (
               <div
                 data-testid="magic-prompt-model-control"
-                className="flex items-center gap-2 max-md:w-full md:contents"
+                className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2"
               >
                 <span className="text-xs text-muted-foreground">Model</span>
                 <Popover
@@ -1986,7 +2266,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                       role="combobox"
                       aria-label="Model"
                       aria-expanded={modelPopoverOpen}
-                      className="h-8 flex-1 justify-between text-xs font-normal md:w-[160px] md:flex-none"
+                      className="h-8 w-full min-w-0 justify-between text-xs font-normal"
                     >
                       <span className="truncate">
                         {(() => {
@@ -1998,6 +2278,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                             ...commandCodeModelOptions,
                             ...piModelOptions,
                             ...grokModelOptions,
+                            ...kimiModelOptions,
                           ]
                           return (
                             allOptions.find(o => o.value === currentModel)
@@ -2012,7 +2293,9 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                                     ? currentModel.replace(/^pi\//, '')
                                     : isGrokModel(currentModel)
                                       ? currentModel.replace(/^grok\//, '')
-                                      : currentModel)
+                                      : isKimiModel(currentModel)
+                                        ? currentModel.replace(/^kimi\//, '')
+                                        : currentModel)
                           )
                         })()}
                       </span>
@@ -2028,7 +2311,9 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                                 ? piModelOptions
                                 : effectiveBackend === 'grok'
                                   ? grokModelOptions
-                                  : opencodeModelOptions
+                                  : effectiveBackend === 'kimi'
+                                    ? kimiModelOptions
+                                    : opencodeModelOptions
                       ).length > 1 && (
                         <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-50" />
                       )}
@@ -2193,6 +2478,58 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                             ))}
                           </CommandGroup>
                         )}
+                        {effectiveBackend === 'grok' && (
+                          <CommandGroup
+                            heading={<BackendLabel backend="grok" />}
+                          >
+                            {grokModelOptions.map(opt => (
+                              <CommandItem
+                                key={opt.value}
+                                value={`${opt.label} ${opt.value}`}
+                                onSelect={() => {
+                                  handleModelChange(opt.value)
+                                  setModelPopoverOpen(false)
+                                }}
+                              >
+                                <span className="text-xs">{opt.label}</span>
+                                <Check
+                                  className={cn(
+                                    'ml-auto h-3 w-3',
+                                    currentModel === opt.value
+                                      ? 'opacity-100'
+                                      : 'opacity-0'
+                                  )}
+                                />
+                              </CommandItem>
+                            ))}
+                          </CommandGroup>
+                        )}
+                        {effectiveBackend === 'kimi' && (
+                          <CommandGroup
+                            heading={<BackendLabel backend="kimi" />}
+                          >
+                            {kimiModelOptions.map(opt => (
+                              <CommandItem
+                                key={opt.value}
+                                value={`${opt.label} ${opt.value}`}
+                                onSelect={() => {
+                                  handleModelChange(opt.value)
+                                  setModelPopoverOpen(false)
+                                }}
+                              >
+                                <span className="text-xs">{opt.label}</span>
+                                <Check
+                                  className={cn(
+                                    'ml-auto h-3 w-3',
+                                    currentModel === opt.value
+                                      ? 'opacity-100'
+                                      : 'opacity-0'
+                                  )}
+                                />
+                              </CommandItem>
+                            ))}
+                          </CommandGroup>
+                        )}
                       </CommandList>
                     </Command>
                   </PopoverContent>
@@ -2202,7 +2539,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
             {selectedConfig.effortKey && selectedKey !== 'code_review' && (
               <div
                 data-testid="magic-prompt-reasoning-control"
-                className="flex items-center gap-2 max-md:w-full md:contents"
+                className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2"
               >
                 <span className="text-xs text-muted-foreground">
                   {modelReasoning?.type === 'thinking'
@@ -2217,7 +2554,7 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                   <SelectTrigger
                     aria-label="Reasoning level"
                     size="sm"
-                    className="flex-1 text-xs md:w-[130px] md:flex-none"
+                    className="w-full min-w-0 text-xs"
                   >
                     <SelectValue placeholder="Not supported" />
                   </SelectTrigger>
@@ -2225,7 +2562,6 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                     {modelReasoning?.levels.map(level => (
                       <SelectItem key={level.value} value={level.value}>
                         {level.label}
-                        {level.description ? ` · ${level.description}` : ''}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -2235,14 +2571,14 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
             {currentMode && (
               <div
                 data-testid="magic-prompt-mode-control"
-                className="flex items-center gap-2 max-md:w-full md:contents"
+                className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2"
               >
                 <span className="text-xs text-muted-foreground">Mode</span>
                 <Select value={currentMode} onValueChange={handleModeChange}>
                   <SelectTrigger
                     aria-label="Default mode"
                     size="sm"
-                    className="flex-1 text-xs md:w-[110px] md:flex-none"
+                    className="w-full min-w-0 text-xs"
                   >
                     <SelectValue />
                   </SelectTrigger>

@@ -1,7 +1,7 @@
 import type React from 'react'
 import { useState, useEffect, useCallback } from 'react'
 import { cn } from '@/lib/utils'
-import { isLinux, isMacOS, openExternal } from '@/lib/platform'
+import { isClientLinux, isClientMacOS, openExternal } from '@/lib/platform'
 import { Button } from '@/components/ui/button'
 import {
   Tooltip,
@@ -13,6 +13,7 @@ import { useCommandContext } from '@/lib/commands'
 import {
   ArrowUpCircle,
   Download,
+  FolderTree,
   Github,
   Heart,
   PanelLeft,
@@ -34,7 +35,9 @@ import { isNativeApp } from '@/lib/environment'
 import { UnreadBell } from '@/components/unread/UnreadBell'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { FALLBACK_APP_VERSION } from '@/lib/app-version'
+import { applyServerUpdate } from '@/hooks/useServerUpdateCheck'
 import { LinuxWindowControls } from './LinuxWindowControls'
+import { RemoteConnectionsDialog } from '@/components/remote/RemoteConnectionsDialog'
 
 interface TitleBarProps {
   className?: string
@@ -47,7 +50,10 @@ export function TitleBar({
   title = 'Jean',
   hideTitle = false,
 }: TitleBarProps) {
-  const { leftSidebarVisible, toggleLeftSidebar } = useUIStore()
+  const leftSidebarVisible = useUIStore(state => state.leftSidebarVisible)
+  const toggleLeftSidebar = useUIStore(state => state.toggleLeftSidebar)
+  const fileBrowserVisible = useUIStore(state => state.fileBrowserVisible)
+  const toggleFileBrowser = useUIStore(state => state.toggleFileBrowser)
   const commandContext = useCommandContext()
   const { data: preferences } = usePreferences()
   const isMobile = useIsMobile()
@@ -55,6 +61,10 @@ export function TitleBar({
   const sidebarShortcut = formatShortcutDisplay(
     (preferences?.keybindings?.toggle_left_sidebar ||
       DEFAULT_KEYBINDINGS.toggle_left_sidebar) as string
+  )
+  const fileBrowserShortcut = formatShortcutDisplay(
+    (preferences?.keybindings?.toggle_file_browser ||
+      DEFAULT_KEYBINDINGS.toggle_file_browser) as string
   )
   const native = isNativeApp()
 
@@ -87,7 +97,7 @@ export function TitleBar({
         <div
           className={cn(
             'relative z-10 flex items-center gap-1 pt-1',
-            native && isMacOS ? 'pl-[80px]' : 'pl-2'
+            native && isClientMacOS ? 'pl-[80px]' : 'pl-2'
           )}
         >
           <Tooltip>
@@ -109,6 +119,32 @@ export function TitleBar({
               {leftSidebarVisible ? 'Hide' : 'Show'} Left Sidebar{' '}
               <kbd className="ml-1 text-[0.625rem] opacity-60">
                 {sidebarShortcut}
+              </kbd>
+            </TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                onClick={toggleFileBrowser}
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  'h-6 w-6 rounded-none text-foreground/70 hover:text-foreground',
+                  fileBrowserVisible && 'text-foreground bg-muted/50'
+                )}
+                aria-pressed={fileBrowserVisible}
+                aria-label={
+                  fileBrowserVisible ? 'Hide file browser' : 'Show file browser'
+                }
+                data-testid="toggle-file-browser"
+              >
+                <FolderTree className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {fileBrowserVisible ? 'Hide' : 'Show'} File Browser{' '}
+              <kbd className="ml-1 text-[0.625rem] opacity-60">
+                {fileBrowserShortcut}
               </kbd>
             </TooltipContent>
           </Tooltip>
@@ -150,6 +186,7 @@ export function TitleBar({
               <TooltipContent>GitHub</TooltipContent>
             </Tooltip>
           )}
+          {native && <RemoteConnectionsDialog />}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -197,6 +234,7 @@ export function TitleBar({
           </Tooltip>
         )}
         <CliUpdatesIndicator />
+        <ServerUpdateIndicator />
         {appVersion && <UpdateIndicator />}
         {appVersion && (
           <button
@@ -210,7 +248,7 @@ export function TitleBar({
             v{appVersion}
           </button>
         )}
-        {native && isLinux && <LinuxWindowControls />}
+        {native && isClientLinux && <LinuxWindowControls />}
       </div>
     </div>
   )
@@ -309,24 +347,83 @@ function CliUpdatesIndicator() {
   )
 }
 
-function UpdateIndicator() {
-  const pendingVersion = useUIStore(state => state.pendingUpdateVersion)
-  if (!pendingVersion) return null
+function ServerUpdateIndicator() {
+  const pending = useUIStore(state => state.pendingServerUpdate)
+  if (!pending) return null
+
+  const handleClick = () => {
+    if (!pending.canUpdate) {
+      toast.info(`jean-server ${pending.latestVersion} is available`, {
+        id: 'server-update-available',
+        description:
+          pending.reason ||
+          'This host cannot self-update. Replace the binary or image manually.',
+        duration: 12_000,
+      })
+      return
+    }
+    void applyServerUpdate(pending.latestVersion)
+  }
 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
-          onClick={() =>
-            window.dispatchEvent(new Event('install-pending-update'))
-          }
+          onClick={handleClick}
           className="mr-1.5 flex items-center gap-1 rounded-md bg-primary/15 px-1.5 py-0.5 text-[0.625rem] font-medium text-primary hover:bg-primary/25 transition-colors cursor-pointer"
         >
           <ArrowUpCircle className="size-3.5" />
-          Update available
+          Server update
         </button>
       </TooltipTrigger>
-      <TooltipContent side="bottom">Update to v{pendingVersion}</TooltipContent>
+      <TooltipContent side="bottom">
+        {pending.canUpdate
+          ? `Update jean-server to v${pending.latestVersion} (currently v${pending.currentVersion})`
+          : `jean-server v${pending.latestVersion} available — ${pending.reason || 'manual update required'}`}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function UpdateIndicator() {
+  const pendingVersion = useUIStore(state => state.pendingUpdateVersion)
+  const readyVersion = useUIStore(state => state.updateReadyVersion)
+  const isInstalling = useUIStore(state => state.isUpdateInstalling)
+
+  // Ready takes priority; also show while deferred or mid-download so the user
+  // keeps a visible affordance after dismissing the modal.
+  const version = readyVersion ?? pendingVersion
+  if (!version && !isInstalling) return null
+
+  const label = readyVersion
+    ? 'Restart to update'
+    : isInstalling
+      ? 'Updating…'
+      : 'Update available'
+  const tooltip = readyVersion
+    ? `Restart to apply v${readyVersion}`
+    : isInstalling
+      ? version
+        ? `Downloading v${version}…`
+        : 'Downloading update…'
+      : `Update to v${version}`
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          onClick={() => {
+            if (isInstalling && !readyVersion) return
+            window.dispatchEvent(new Event('install-pending-update'))
+          }}
+          disabled={isInstalling && !readyVersion}
+          className="mr-1.5 flex items-center gap-1 rounded-md bg-primary/15 px-1.5 py-0.5 text-[0.625rem] font-medium text-primary hover:bg-primary/25 transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-default"
+        >
+          <ArrowUpCircle className="size-3.5" />
+          {label}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{tooltip}</TooltipContent>
     </Tooltip>
   )
 }

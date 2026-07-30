@@ -73,6 +73,9 @@ export {
 }
 export type { ChatToolbarProps }
 
+/** Tracks concurrent ChatToolbar mounts (remount races during session switch). */
+let chatToolbarMountCount = 0
+
 export const ChatToolbar = memo(function ChatToolbar({
   isSending,
   hasPendingQuestions,
@@ -89,6 +92,7 @@ export const ChatToolbar = memo(function ChatToolbar({
   sessionHasMessages,
   providerLocked,
   baseBranch,
+  baseRemote,
   prUrl,
   prNumber,
   displayStatus,
@@ -99,6 +103,8 @@ export const ChatToolbar = memo(function ChatToolbar({
   activeSessionId,
   projectId,
   runScripts,
+  packageScripts,
+  favoritePackageScripts,
   loadedIssueContexts,
   loadedPRContexts,
   loadedSecurityContexts,
@@ -122,17 +128,21 @@ export const ChatToolbar = memo(function ChatToolbar({
   onBackendModelChange,
   onProviderChange,
   customCliProfiles,
+  customCodexProviders = [],
   onThinkingLevelChange,
   onEffortLevelChange,
   onSetExecutionMode,
   onAttach,
   onCancel,
+  willSteer,
   queuedMessageCount,
   availableMcpServers,
   enabledMcpServers,
   onToggleMcpServer,
   onOpenProjectSettings,
   onRunCommand,
+  onRunPackageScript,
+  onToggleFavoritePackageScript,
 }: ChatToolbarProps) {
   const {
     statuses: mcpStatuses,
@@ -166,10 +176,18 @@ export const ChatToolbar = memo(function ChatToolbar({
   })
 
   // Signal to FloatingDock that its burger counterpart now lives in this toolbar.
+  // Use a process-wide mount count so React remount races (session key change)
+  // cannot leave chatToolbarMounted=false while a newer toolbar is mounted —
+  // that would show FloatingDock over a blank-looking chat on mobile/web.
   useEffect(() => {
-    const { setChatToolbarMounted } = useUIStore.getState()
-    setChatToolbarMounted(true)
-    return () => setChatToolbarMounted(false)
+    chatToolbarMountCount += 1
+    useUIStore.getState().setChatToolbarMounted(true)
+    return () => {
+      chatToolbarMountCount = Math.max(0, chatToolbarMountCount - 1)
+      if (chatToolbarMountCount === 0) {
+        useUIStore.getState().setChatToolbarMounted(false)
+      }
+    }
   }, [])
 
   const { data: availableOpencodeModels } = useAvailableOpencodeModels({
@@ -282,9 +300,14 @@ export const ChatToolbar = memo(function ChatToolbar({
 
   const handleProviderChange = useCallback(
     (value: string) => {
-      const provider = value === 'default' ? null : value
+      const provider =
+        value === 'default' ||
+        value === '__anthropic__' ||
+        value === '__default__'
+          ? null
+          : value
       onProviderChange(provider)
-      if (provider && provider !== '__anthropic__') {
+      if (provider) {
         if (selectedModel === 'claude-opus-4-8[1m]') {
           onModelChange('claude-opus-4-8' as ClaudeModel)
         } else if (selectedModel === 'claude-opus-4-7[1m]') {
@@ -323,11 +346,13 @@ export const ChatToolbar = memo(function ChatToolbar({
       worktreePath: activeWorktreePath,
       baseBranch,
       projectId,
+      remote: baseRemote,
       onMergeConflict: onResolveConflicts,
     })
   }, [
     activeWorktreePath,
     baseBranch,
+    baseRemote,
     worktreeId,
     projectId,
     onResolveConflicts,
@@ -412,10 +437,7 @@ export const ChatToolbar = memo(function ChatToolbar({
 
       <div className="@container flex justify-start px-4 py-2 md:px-6">
         <div className="inline-flex max-w-full flex-nowrap items-center overflow-x-auto whitespace-nowrap bg-transparent scrollbar-hide">
-          <DockBurgerButton
-            activeMcpCount={activeMcpCount}
-            className="flex @xl:hidden"
-          />
+          <DockBurgerButton className="flex @xl:hidden" />
 
           <MobileToolbarMenu
             isDisabled={false}
@@ -450,6 +472,7 @@ export const ChatToolbar = memo(function ChatToolbar({
             isCodex={isCodex}
             modelReasoning={selectedModelReasoning}
             customCliProfiles={customCliProfiles}
+            customCodexProviders={customCodexProviders}
             onOpenBackendModelPicker={() =>
               setMobileBackendModelPickerOpen(true)
             }
@@ -479,6 +502,10 @@ export const ChatToolbar = memo(function ChatToolbar({
             onAttach={onAttach}
             runScripts={runScripts}
             onRunCommand={onRunCommand}
+            packageScripts={packageScripts}
+            favoritePackageScripts={favoritePackageScripts}
+            onRunPackageScript={onRunPackageScript}
+            onToggleFavoritePackageScript={onToggleFavoritePackageScript}
           />
 
           {isMobile && (
@@ -521,6 +548,7 @@ export const ChatToolbar = memo(function ChatToolbar({
             sessionHasMessages={sessionHasMessages}
             providerLocked={providerLocked}
             customCliProfiles={customCliProfiles}
+            customCodexProviders={customCodexProviders}
             isCodex={isCodex}
             modelReasoning={selectedModelReasoning}
             prUrl={prUrl}
@@ -531,7 +559,6 @@ export const ChatToolbar = memo(function ChatToolbar({
             activeWorktreePath={activeWorktreePath}
             availableMcpServers={availableMcpServers}
             enabledMcpServers={enabledMcpServers}
-            activeMcpCount={activeMcpCount}
             isHealthChecking={isHealthChecking}
             mcpStatuses={mcpStatuses}
             loadedIssueContexts={loadedIssueContexts}
@@ -574,6 +601,7 @@ export const ChatToolbar = memo(function ChatToolbar({
             <SendCancelButton
               isSending={isSending}
               canSend={canSend}
+              willSteer={willSteer}
               queuedMessageCount={queuedMessageCount}
               onCancel={onCancel}
             />

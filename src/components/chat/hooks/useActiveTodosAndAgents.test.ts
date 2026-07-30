@@ -68,4 +68,55 @@ describe('extractCodexAgents', () => {
       },
     ])
   })
+
+  it('marks interrupted v2 agents as interrupted (not completed/errored)', () => {
+    const tools = [
+      toolCall('SpawnAgent', {
+        receiver_thread_ids: ['agent-a'],
+        prompt: '/root/reviewer',
+        agents_states: {
+          'agent-a': { status: 'running', message: null },
+        },
+      }),
+      toolCall('CloseAgent', {
+        receiver_thread_ids: ['agent-a'],
+        agents_states: {
+          'agent-a': { status: 'interrupted', message: null },
+        },
+      }),
+    ]
+
+    expect(extractCodexAgents(tools, true)).toEqual([
+      {
+        id: 'agent-a',
+        prompt: '/root/reviewer',
+        status: 'interrupted',
+        message: undefined,
+      },
+    ])
+  })
+
+  it('does not convert unresolved in_progress agents to completed when parent stream ends', () => {
+    const tools = [
+      toolCall('SpawnAgent', {
+        receiver_thread_ids: ['agent-a'],
+        prompt: 'Still working',
+        agents_states: {
+          'agent-a': { status: 'running', message: null },
+        },
+      }),
+    ]
+
+    expect(extractCodexAgents(tools, false)).toEqual([
+      {
+        id: 'agent-a',
+        prompt: 'Still working',
+        status: 'interrupted',
+        message: 'Interrupted before completion',
+      },
+    ])
+
+    // While parent is still sending, leave as in_progress
+    expect(extractCodexAgents(tools, true)[0]?.status).toBe('in_progress')
+  })
 })

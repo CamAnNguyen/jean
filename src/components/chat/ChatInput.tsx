@@ -45,6 +45,7 @@ import {
   listControlChars,
   sanitizeTextInputValue,
 } from '@/lib/input-sanitization'
+import { isImeComposingEvent } from '@/lib/ime-composition'
 import {
   decodePromptAttachmentMetadata,
   parsePlainTextPromptMetadata,
@@ -102,10 +103,6 @@ export const ChatInput = memo(function ChatInput({
   // PERFORMANCE: Use uncontrolled input pattern - track value in ref, not state
   // This avoids React re-renders on every keystroke
   const valueRef = useRef<string>('')
-
-  const debouncedSaveRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined
-  )
 
   // File mention popover state (local to this component)
   const [fileMentionOpen, setFileMentionOpen] = useState(false)
@@ -205,8 +202,6 @@ export const ChatInput = memo(function ChatInput({
 
       // React to external clears (draft went from non-empty to empty)
       if (prevDraft && !draft && inputRef.current?.value) {
-        // Cancel pending debounced writes so cleared drafts don't get restored.
-        clearTimeout(debouncedSaveRef.current)
         inputRef.current.value = ''
         valueRef.current = ''
         setShowHint(true)
@@ -227,7 +222,6 @@ export const ChatInput = memo(function ChatInput({
   }, [activeSessionId, inputRef, resizeTextarea])
 
   const clearInputState = useCallback(() => {
-    clearTimeout(debouncedSaveRef.current)
     if (inputRef.current) {
       inputRef.current.value = ''
     }
@@ -277,11 +271,10 @@ export const ChatInput = memo(function ChatInput({
       // PERFORMANCE: Update ref only, no React render
       valueRef.current = value
 
-      // Debounced save to store for persistence (crash recovery, session switching)
-      clearTimeout(debouncedSaveRef.current)
-      debouncedSaveRef.current = setTimeout(() => {
-        useChatStore.getState().setInputDraft(activeSessionId, value)
-      }, 1000)
+      // Keep the uncontrolled DOM value in Zustand immediately. Disk writes are
+      // debounced by useUIStatePersistence, so reload recovery stays current
+      // without re-rendering this textarea on every keystroke.
+      useChatStore.getState().setInputDraft(activeSessionId, value)
 
       // Update hint visibility only at empty/non-empty boundary (minimal re-renders)
       const isEmpty = !value.trim()
@@ -489,6 +482,14 @@ export const ChatInput = memo(function ChatInput({
   // Handle keyboard events
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      // Japanese/CJK IME: Enter confirms composition — must not submit or
+      // select mentions. Do not preventDefault; let the IME handle the key.
+      // keyCode 229 covers Safari/WKWebView where compositionend can fire
+      // before keydown and leave isComposing false (issue #584).
+      if (isImeComposingEvent(e)) {
+        return
+      }
+
       // When file mention popover is open, handle navigation
       if (fileMentionOpen) {
         if (e.ctrlKey && e.shiftKey && e.key === 'ArrowLeft') {
@@ -608,8 +609,6 @@ export const ChatInput = memo(function ChatInput({
       // Enter without shift sends the message (on mobile, Enter adds a newline instead)
       if (e.key === 'Enter' && !e.shiftKey && !isMobile) {
         e.preventDefault()
-        // Cancel any pending debounced save
-        clearTimeout(debouncedSaveRef.current)
         // Sync to store immediately before submit so ChatWindow can read it
         if (activeSessionId) {
           useChatStore
@@ -1127,9 +1126,7 @@ export const ChatInput = memo(function ChatInput({
         valueRef.current = newValue
         resizeTextarea()
 
-        // Cancel pending debounced save (it still has the old "/query" value)
-        // and sync cleaned value to store immediately
-        clearTimeout(debouncedSaveRef.current)
+        // Sync the cleaned value to the store immediately.
         useChatStore.getState().setInputDraft(activeSessionId, newValue)
         onHasValueChangeRef.current?.(Boolean(newValue.trim()))
 
@@ -1153,9 +1150,6 @@ export const ChatInput = memo(function ChatInput({
   // Handle command selection from / mention popover (executes immediately)
   const handleCommandSelect = useCallback(
     (command: ClaudeCommand) => {
-      // Cancel pending debounced save (it still has the old "/command" value)
-      clearTimeout(debouncedSaveRef.current)
-
       // Built-in `/goal` is not a command-template. Insert "/goal "
       // literal so the user types an objective; submit handling either
       // intercepts it for Codex or passes it through to native backends.
@@ -1221,6 +1215,7 @@ export const ChatInput = memo(function ChatInput({
       />
       <Textarea
         ref={inputRef}
+        data-chat-input
         placeholder={
           isSending
             ? executionMode === 'yolo'

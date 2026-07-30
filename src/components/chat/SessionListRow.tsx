@@ -1,6 +1,7 @@
 import { forwardRef, useCallback } from 'react'
 import {
   Archive,
+  Copy,
   Eye,
   EyeOff,
   FileText,
@@ -8,7 +9,6 @@ import {
   RefreshCw,
   Shield,
   Tag,
-  Terminal,
   Trash2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -26,6 +26,11 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import {
   getResumeCommand,
   statusConfig,
@@ -100,12 +105,21 @@ export const SessionListRow = forwardRef<HTMLDivElement, SessionCardProps>(
                 'border-primary/50 bg-primary/5 hover:border-primary/50 hover:bg-primary/10'
             )}
           >
-            {/* Status dot */}
-            <StatusIndicator
-              status={config.indicatorStatus}
-              variant={config.indicatorVariant}
-              className="h-2 w-2 shrink-0"
-            />
+            {/* Status indicator — shape + tooltip/label so status is not color-only */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex shrink-0">
+                  <StatusIndicator
+                    status={config.indicatorStatus}
+                    variant={config.indicatorVariant}
+                    shape={config.indicatorShape}
+                    label={config.label}
+                    className="h-2 w-2 shrink-0"
+                  />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="right">{config.label}</TooltipContent>
+            </Tooltip>
 
             {/* Session name */}
             {isRenaming ? (
@@ -270,6 +284,16 @@ export const SessionListRow = forwardRef<HTMLDivElement, SessionCardProps>(
             <Archive className="mr-2 h-4 w-4" />
             Archive Session
           </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              void copyToClipboard(card.session.id)
+                .then(() => toast.success('Session ID copied'))
+                .catch(() => toast.error('Failed to copy session ID'))
+            }}
+          >
+            <Copy className="mr-2 h-4 w-4" />
+            Copy Session ID
+          </ContextMenuItem>
           {resumeCommand && (
             <ContextMenuItem
               onSelect={() => {
@@ -278,8 +302,8 @@ export const SessionListRow = forwardRef<HTMLDivElement, SessionCardProps>(
                   .catch(() => toast.error('Failed to copy resume command'))
               }}
             >
-              <Terminal className="mr-2 h-4 w-4" />
-              Copy Resume Command
+              <Copy className="mr-2 h-4 w-4" />
+              Native Resume Command
             </ContextMenuItem>
           )}
           {onReconnect && canReconnect && (

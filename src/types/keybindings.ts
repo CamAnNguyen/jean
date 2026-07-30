@@ -1,9 +1,10 @@
 // Keybinding action identifiers - extensible for future shortcuts
-import { isMacOS } from '@/lib/platform'
+import { isClientMacOS } from '@/lib/platform'
 
 export type KeybindingAction =
   | 'focus_chat_input'
   | 'toggle_left_sidebar'
+  | 'toggle_file_browser'
   | 'open_preferences'
   | 'open_commit_modal'
   | 'open_git_diff'
@@ -65,6 +66,7 @@ export interface KeybindingDefinition {
 export const DEFAULT_KEYBINDINGS: KeybindingsMap = {
   focus_chat_input: 'mod+l',
   toggle_left_sidebar: 'mod+b',
+  toggle_file_browser: 'mod+shift+b',
   open_preferences: 'mod+comma',
   open_commit_modal: 'mod+shift+c',
   open_git_diff: 'mod+g',
@@ -85,7 +87,7 @@ export const DEFAULT_KEYBINDINGS: KeybindingsMap = {
   approve_plan_worktree_build: 'mod+alt+enter',
   approve_plan_worktree_yolo: 'mod+alt+y',
   open_plan: 'p',
-  restore_last_archived: 'mod+alt+shift+t',
+  restore_last_archived: 'mod+shift+alt+t',
   focus_canvas_search: 'slash',
   toggle_terminal: 'mod+backquote',
   toggle_browser: 'mod+shift+backquote',
@@ -121,6 +123,13 @@ export const KEYBINDING_DEFINITIONS: KeybindingDefinition[] = [
     label: 'Toggle left sidebar',
     description: 'Show or hide the projects sidebar',
     default_shortcut: 'mod+b',
+    category: 'navigation',
+  },
+  {
+    action: 'toggle_file_browser',
+    label: 'Toggle file browser',
+    description: 'Show or hide the worktree file browser',
+    default_shortcut: 'mod+shift+b',
     category: 'navigation',
   },
   {
@@ -197,7 +206,7 @@ export const KEYBINDING_DEFINITIONS: KeybindingDefinition[] = [
     action: 'close_session_or_worktree',
     label: 'Close session',
     description:
-      'Close the current session, or remove worktree if last session',
+      'Close the current session, or show project picker if last session',
     default_shortcut: 'mod+w',
     category: 'chat',
   },
@@ -269,7 +278,7 @@ export const KEYBINDING_DEFINITIONS: KeybindingDefinition[] = [
     action: 'restore_last_archived',
     label: 'Restore archived',
     description: 'Restore the most recently archived worktree or session',
-    default_shortcut: 'mod+alt+shift+t',
+    default_shortcut: 'mod+shift+alt+t',
     category: 'navigation',
   },
   {
@@ -418,18 +427,18 @@ export function formatShortcutDisplay(
   // Ctrl+key already works (both map to "mod"), so show ⌃ instead of ⌘.
   const isWeb =
     typeof window !== 'undefined' && !('__TAURI_INTERNALS__' in window)
-  const useMacCtrl = isMacOS && isWeb
+  const useMacCtrl = isClientMacOS && isWeb
 
   return shortcut
     .split('+')
     .map(part => {
       switch (part) {
         case 'mod':
-          return useMacCtrl ? '⌃' : isMacOS ? '⌘' : 'Ctrl'
+          return useMacCtrl ? '⌃' : isClientMacOS ? '⌘' : 'Ctrl'
         case 'shift':
-          return isMacOS ? '⇧' : 'Shift'
+          return isClientMacOS ? '⇧' : 'Shift'
         case 'alt':
-          return isMacOS ? '⌥' : 'Alt'
+          return isClientMacOS ? '⌥' : 'Alt'
         case 'comma':
           return ','
         case 'period':
@@ -445,9 +454,9 @@ export function formatShortcutDisplay(
         case 'slash':
           return '/'
         case 'backspace':
-          return isMacOS ? '⌫' : 'Backspace'
+          return isClientMacOS ? '⌫' : 'Backspace'
         case 'enter':
-          return isMacOS ? '↩' : 'Enter'
+          return isClientMacOS ? '↩' : 'Enter'
         case 'tab':
           return 'Tab'
         case 'escape':
